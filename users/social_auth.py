@@ -33,6 +33,9 @@ _apple_keys = jwt.PyJWKClient(APPLE_KEYS_URL, cache_keys=True, lifespan=3600)
 logger = logging.getLogger(__name__)
 
 
+DEACTIVATED = 'This account has been deactivated. Please contact support.'
+
+
 class SocialAuthError(Exception):
     """The token is invalid, or it can't be matched to an account."""
 
@@ -94,6 +97,10 @@ def user_for_claims(provider_field, claims, name=None):
     sub = claims['sub']
     user = User.objects.select_for_update().filter(**{provider_field: sub}).first()
     if user:
+        # Linking always activates the account, so an inactive one here was
+        # switched off afterwards (by an admin).
+        if not user.is_active:
+            raise SocialAuthError(DEACTIVATED)
         return user, False
 
     email = claims.get('email')
@@ -102,6 +109,12 @@ def user_for_claims(provider_field, claims, name=None):
     email = email.strip().lower()
 
     user = User.objects.select_for_update().filter(email__iexact=email).first()
+    # A confirmed account that is switched off was deactivated by an admin:
+    # signing in with Google or Apple must not turn it back on. (An inactive
+    # account that never confirmed its email is just an unfinished sign-up;
+    # the provider proving the email is what activates it.)
+    if user and user.is_verified and not user.is_active:
+        raise SocialAuthError(DEACTIVATED)
     created = user is None
     if created:
         user = User(email=email)
