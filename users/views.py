@@ -264,21 +264,25 @@ def _cancel_stripe_subscriptions(user):
                 raise
 
 
-def _files_owned_by(user):
-    """(storage, name) of every uploaded file that deleting [user] deletes:
-    the user's own fields and those of every row removed with it."""
+def _files_owned_by(obj):
+    """(storage, name) of every uploaded file that deleting [obj] (a user, a
+    memorial, a post...) orphans: its own fields and those of every row
+    removed with it."""
     from django.db import router
     from django.db.models import FileField
     from django.db.models.deletion import Collector
 
-    collector = Collector(using=router.db_for_write(User))
-    collector.collect([user])
+    collector = Collector(using=router.db_for_write(type(obj)))
+    collector.collect([obj])
+    # Rows Django can delete without loading them (post media, memory and
+    # event photos) are listed in fast_deletes, not in data.
+    groups = list(collector.data.items()) + [(qs.model, qs) for qs in collector.fast_deletes]
     files = []
-    for model, instances in collector.data.items():
+    for model, instances in groups:
         fields = [f for f in model._meta.concrete_fields if isinstance(f, FileField)]
-        for obj in instances if fields else ():
+        for instance in instances if fields else ():
             for field in fields:
-                value = getattr(obj, field.attname)
+                value = getattr(instance, field.attname)
                 if value:
                     files.append((field.storage, str(value)))
     return files
