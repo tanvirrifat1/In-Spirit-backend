@@ -54,7 +54,7 @@ services:
     profiles:
       - dev
     image: stripe/stripe-cli:latest
-    command: listen --forward-to http://server:7001/webhooks/stripe/ --skip-verify
+    command: listen --forward-to http://server:7001/api/webhooks/stripe/ --skip-verify
     environment:
       - STRIPE_API_KEY=${STRIPE_SECRET_KEY}
       - STRIPE_DEVICE_NAME=docker-webhooks
