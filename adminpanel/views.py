@@ -851,6 +851,103 @@ class TeamMemberView(AdminAPIView):
         return Response({'message': f'{_name(user)} is no longer an admin.'})
 
 
+# ------------------------------------------------------------------ library
+
+def _has_money(person):
+    return (person.donations.filter(payment_status__in=PAID).exists()
+            or person.flower_orders.filter(payment_status__in=PAID).exists()
+            or person.withdraw_requests.exists())
+
+
+def _item(pk, title, owner, detail, created, image=None, locked=''):
+    return {'id': pk, 'title': title, 'owner': owner, 'detail': detail,
+            'created_at': created.isoformat() if created else None,
+            'image': image, 'locked': locked}
+
+
+def _short(text, length=120):
+    text = ' '.join((text or '').split())
+    return text[:length] + '…' if len(text) > length else text
+
+
+class LibraryView(AdminAPIView):
+    """GET /admin/library/: everything people made in the app, newest first."""
+
+    def get(self, request):
+        money = set(Donation.objects.filter(payment_status__in=PAID).values_list('person_id', flat=True))
+        money |= set(FlowerOrder.objects.filter(payment_status__in=PAID).values_list('person_id', flat=True))
+        money |= set(WithdrawRequest.objects.values_list('person_id', flat=True))
+        return Response({
+            'memorials': [
+                _item(p.id, p.full_name, _name(p.user), f"{p.get_privacy_display()} · {p.n} {'memory' if p.n == 1 else 'memories'}", None,
+                      _photo(request, p.display_picture),
+                      'Has donations or flower orders' if p.id in money else '')
+                for p in Person.objects.select_related('user').annotate(n=Count('memory')).order_by('-id')
+            ],
+            'memories': [
+                _item(m.id, m.title, _name(m.user), f'On {m.person.full_name} · {_short(m.description)}', m.created_at)
+                for m in Memory.objects.select_related('user', 'person').order_by('-created_at')
+            ],
+            'posts': [
+                _item(p.id, _short(p.content) or '(photo or memory only)', _name(p.user),
+                      f'{p.react_count} reactions · {p.n} comments', p.created_at)
+                for p in Post.objects.select_related('user').annotate(n=Count('comments')).order_by('-created_at')
+            ],
+            'comments': [
+                _item(c.id, _short(c.text), _name(c.user), f'On the post: {_short(c.post.content, 60)}', c.created_at)
+                for c in Comment.objects.select_related('user', 'post').order_by('-created_at')
+            ],
+            'events': [
+                _item(e.id, e.title, _name(e.user), f'{e.event_type} · {e.date:%d %b %Y} · {e.location}', e.created_at)
+                for e in Event.objects.select_related('user').order_by('-created_at')
+            ],
+        })
+
+
+LIBRARY = {
+    'memorials': (Person, 'memorial'),
+    'memories': (Memory, 'memory'),
+    'posts': (Post, 'post'),
+    'comments': (Comment, 'comment'),
+    'events': (Event, 'event'),
+}
+
+
+class LibraryItemView(AdminAPIView):
+    """DELETE /admin/library/<kind>/<id>/ and tell the person who made it."""
+
+    def delete(self, request, kind, pk):
+        if kind not in LIBRARY:
+            return _error('Unknown type.', status.HTTP_404_NOT_FOUND)
+        model, word = LIBRARY[kind]
+        item = model.objects.filter(pk=pk).first()
+        if item is None:
+            return _error(f'That {word} no longer exists.', status.HTTP_404_NOT_FOUND)
+        if model is Person and _has_money(item):
+            return _error('This memorial has donations, flower orders or withdrawals, '
+                          'so deleting it would erase payment records.')
+        from users.views import _files_owned_by
+        owner = item.user
+        files = _files_owned_by(item)
+        with transaction.atomic():
+            item.delete()
+
+            def remove_files():
+                for storage, name in files:
+                    try:
+                        storage.delete(name)
+                    except Exception as e:
+                        logger.warning(f'Admin library: could not remove {name}: {e}')
+            transaction.on_commit(remove_files)
+        if owner and not owner.is_staff:
+            notify_system_message(
+                owner, f'Your {word} was removed',
+                f'A {word} of yours was removed by the Inspirit team.',
+                extra_data={'action': f'{word}_removed'},
+            )
+        return Response({'message': f'The {word} was deleted.'})
+
+
 # ------------------------------------------------------------------ account
 
 MAX_PHOTO_BYTES = 5 * 1024 * 1024

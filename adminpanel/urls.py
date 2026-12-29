@@ -23,6 +23,8 @@ urlpatterns = [
     path('pages/<slug:slug>/', views.PageDetailView.as_view()),
     path('feedback/<int:pk>/', views.FeedbackDetailView.as_view()),
     path('broadcast/', views.BroadcastView.as_view()),
+    path('library/', views.LibraryView.as_view()),
+    path('library/<slug:kind>/<int:pk>/', views.LibraryItemView.as_view()),
     path('team/', views.TeamView.as_view()),
     path('team/<int:pk>/', views.TeamMemberView.as_view()),
 ]
