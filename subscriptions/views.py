@@ -334,14 +334,19 @@ class StripeWebhookView(APIView):
         if session.get('subscription'):
             stripe_sync.sync_subscription(stripe.Subscription.retrieve(session['subscription']))
 
+    # Stripe doesn't deliver events in order, so copy the subscription as it
+    # is now, not the snapshot inside the event.
+    def _sync_current(self, subscription_id):
+        stripe_sync.sync_subscription(stripe.Subscription.retrieve(subscription_id))
+
     def _handle_subscription_created(self, subscription):
-        stripe_sync.sync_subscription(subscription)
+        self._sync_current(subscription['id'])
 
     def _handle_subscription_updated(self, subscription):
-        stripe_sync.sync_subscription(subscription)
+        self._sync_current(subscription['id'])
 
     def _handle_subscription_deleted(self, subscription):
-        stripe_sync.sync_subscription(subscription)
+        self._sync_current(subscription['id'])
 
     def _invoice_subscription(self, invoice):
         sub_id = invoice.get('subscription')
